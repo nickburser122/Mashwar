@@ -40,12 +40,23 @@ Static, dependency-free scheduler that builds a weekly facility-visit plan in th
 - `Ctrl/Cmd + Enter` solves
 - No native widgets: custom dropdowns (keyboard: arrows, Home/End, Esc), switches, steppers and a two-tap reset
 
+## Possible places
+For when you know which days each person worked but not where. **Possible places** in the plan header opens it with the current plan's days ticked.
+- Tick or untick days per person; the places stay unknown and the plan itself is not changed
+- The panel shows the exact number of possible outcomes and, per day and person, every possible place with the share of outcomes that has them there. `always` means certain
+- Tap a place to assume it and the rest is recounted; tap again to drop it
+- An outcome puts every place on one active day with a full team, and every ticked person at exactly one place that day. Fixed days, pins and strict place, pair, distance, gender and day-max rules apply. Loose preferences, days off, back-to-back, visit max and targets do not, because the ticked days are taken as fact
+- Shares weigh every outcome equally; they are not a prediction
+- When ticked days and seats do not match, it says by how much. Above 30 places, 22 people on one day, or about 2.5 s of counting it says the week is too large to count instead of estimating
+- Ticked days and assumptions are not saved
+
 ## Solver
 Simulated annealing with restarts over two variable sets (place → day, seat → person). Strict rules cost 1000 each, loose rules 45–50, distance favors 14 per step, other preferences 2–60, so a zero-conflict plan always wins when one exists.
 
 - Exact repair: after annealing, one place at a time, and pairs of places on deeper levels, are re-solved by bounded exhaustive search over days and people
 - Proof: a lower bound on the cost is computed first; a plan that reaches it is marked "proven best" and the search stops
 - Speed: every move is scored incrementally (only the touched places, people and days are recomputed)
+- Outcomes: `solvePlan` with `ask:{on,hold}` uses the same config, rules and seats, then counts exactly instead of annealing. `on` is a day bitmask per person, `hold` a list of `[person, day, place]`. It returns before the search starts, so normal solves do no extra work
 - Effort: Quick = one pass. Auto = first plan shown at once, then the worker keeps digging (ruin-and-rebuild + polish) for up to 1.2 s, or up to 6 s while strict conflicts remain. Deep = up to 5 s / 15 s. Each better plan found replaces the shown one; search stops early when it stalls
 - Worker: `js/solver.js` runs in a Web Worker; a new edit cancels the running search. Without workers it runs on the main thread capped at 0.9 s
 - Impossible weeks: before searching, seats are compared with what each pool can cover (days off, back-to-back ban, strict targets) and places with the day maxima; a shortfall is listed as a `Why:` line above the broken rules
@@ -54,13 +65,13 @@ Simulated annealing with restarts over two variable sets (place → day, seat �
 - Changing a favor, a place's distance or a rule's strictness re-solves with the minimal-change weight eased, so the preference shows up without a reshuffle
 
 ## Offline
-No CDN or third-party requests: fonts, styles and scripts are all in this repository. On the first visit `sw.js` precaches the page, CSS, both scripts and all six font files; after that the app loads and solves with no network. Online, pages and scripts are fetched network-first so updates show immediately, with the cache as fallback; fonts are served cache-first. Service workers need HTTPS or `localhost`, so offline mode does not apply when the file is opened from disk or inside a sandboxed preview frame. When adding a file, list it in `CORE` in `sw.js` and bump the cache suffix (now `v5`).
+No CDN or third-party requests: fonts, styles and scripts are all in this repository. On the first visit `sw.js` precaches the page, CSS, both scripts and all six font files; after that the app loads and solves with no network. Online, pages and scripts are fetched network-first so updates show immediately, with the cache as fallback; fonts are served cache-first. Service workers need HTTPS or `localhost`, so offline mode does not apply when the file is opened from disk or inside a sandboxed preview frame. When adding a file, list it in `CORE` in `sw.js` and bump the cache suffix (now `v6`).
 
 ## Storage
 `localStorage` key `mashwar.v1` (configuration, theme, last plan). No server, no tables. Plans saved by the earlier version load unchanged: places default to Mid, people to Any, rules to Strict.
 
 ## Testing
-Open `t2.html` and read the console: it compares the solver with exhaustive enumeration on small weeks, then checks day spreading, the visit max, added visits and larger weeks. It is not part of the app or the offline cache.
+Open `t2.html` and read the console: it compares the solver with exhaustive enumeration on small weeks, then checks day spreading, the visit max, added visits and larger weeks. Outcome counts and per-place shares are compared with a separate exhaustive count. It is not part of the app or the offline cache.
 
 ## Not implemented
 - Proof for every week: without the "proven best" label the plan is the best one found, and a remaining conflict without a `Why:` line is not proven unavoidable

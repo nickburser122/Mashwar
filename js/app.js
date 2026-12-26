@@ -39,6 +39,7 @@ function norm(x){
   return{v:1,nid:Math.max(int(s.nid,1,1e9,1),...[...ids].map(v=>/^x\d{1,8}$/.test(v)?+v.slice(1)+1:1)),theme:'system',seed:int(s.seed,1,1e9,7),live:s.live!==false,days:f.days.map((y,i)=>d[i]&&typeof d[i]==='object'?{on:!!d[i].on,cap:nn(d[i].cap)}:y),places,people,rules,set:{favor:pk(z.favor,['bal','main','con'],g.favor),cons:int(z.cons,0,2,g.cons),prox:int(z.prox,0,2,g.prox),proxDays:Array.isArray(z.proxDays)?dset(z.proxDays):g.proxDays,favD:int(z.favD,0,2,g.favD),gender:pk(z.gender,Object.keys(GEN).filter(k=>k!=='def'),g.gender),genS:z.genS===0?0:1,cap:int(z.cap,1,99,g.cap),capS:z.capS===0?0:1,strictT:z.strictT===1?1:0,stab:int(z.stab,0,2,g.stab),effort:int(z.effort,1,3,g.effort),fill:int(z.fill,0,2,g.fill),maxV:int(z.maxV,1,99,g.maxV),maxS:z.maxS===0?0:1,team:{main:tm('main'),con:tm('con')}},res};
 }
 let S=load(),rb={a:[],t:'pin',b:[],s:1},pk=null,pq='',dUp=false,VB={open:false,name:'',type:'main',day:1,who:[],fill:1,q:''},open=false,openSoft=false,busy=false,queued=false,stale=false,soft=false,held=false,pend=false,timer=0,worker=null,noW=false,flash=null,focusId='',anchor=null,DD={},saved=true,back='',note='',job=0,deep=false,eased=0;
+const W={open:false,on:{},hold:[],res:null,busy:false,job:0,w:null};
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S));saved=true}catch(e){saved=false}};
 const nid=()=>'x'+S.nid++;
 const person=id=>S.people.find(p=>p.id===id),place=id=>S.places.find(p=>p.id===id);
@@ -157,6 +158,40 @@ function fVisit(){
     g.hidden=!n;
   });
 }
+const fromPlan=()=>{W.on={};W.hold=[];if(S.res)S.res.places.forEach(x=>x.team.forEach(m=>{if(m)W.on[m]=(W.on[m]||0)|1<<x.day}))};
+const share=v=>v>1-1e-9?'always':v<.01?'<1%':Math.min(99,Math.round(v*100))+'%';
+function rWhere(){
+  const el=$('#where'),r=W.res;el.hidden=!W.open;if(!W.open){el.innerHTML='';return}
+  const act=DN.map((_,d)=>d).filter(d=>S.days[d].on),ppl=named().filter(p=>p.on),worked=(p,d)=>(W.on[p.id]||0)>>d&1;
+  const row=p=>`<li><bdi>${esc(p.name)}</bdi><span class="pick">${act.map(d=>`<button type="button" data-act="wday" data-id="${p.id}" data-d="${d}" aria-pressed="${!!worked(p,d)}" aria-label="${esc(p.name)}, ${DN[d]}">${DN[d].slice(0,2)}</button>`).join('')}</span></li>`;
+  const opt=(p,d,[id,v])=>`<button type="button" class="wopt" style="--s:${(v*100).toFixed(1)}%" data-act="whold" data-id="${p.id}" data-d="${d}" data-p="${id}" aria-pressed="${W.hold.some(h=>h[0]===p.id&&h[1]===d&&h[2]===id)}"><bdi>${esc(nameOf(id))}</bdi><small>${share(v)}</small></button>`;
+  const line=(p,d)=>{const l=((r.who[p.id]||{})[d]||[]).filter(x=>place(x[0]));return l.length?`<li><bdi class="p${p.pool}">${esc(p.name)}</bdi><span>${l.map(x=>opt(p,d,x)).join('')}</span></li>`:''};
+  const day=d=>{const l=ppl.map(p=>line(p,d)).join('');return l?`<section class="wday"><h3>${DN[d]}<span>${DA[d]}</span></h3><ul>${l}</ul></section>`:''};
+  const n=r&&r.total,sum=!r?'Counting…':!r.ask?r.issues.length?r.issues[0].m:'':n===1?'Only one possible outcome':n?(n>9e15?'About '+n.toExponential(1):n.toLocaleString('en'))+' possible outcomes':r.open?'Too many combinations to count exactly':'No possible outcome';
+  const more=!r||!r.ask?'':n===1?'Every place below is certain.':n?'The % is the share of outcomes with that person there. Tap a place to assume it and narrow the rest.':r.open?'Fix the day of some places, or add strict rules, and it will be counted again.':r.why.join(' ');
+  el.innerHTML=`<div class="vhead"><h2>Possible places<i lang="ar">الاحتمالات</i></h2><button type="button" class="x" data-act="wclose" aria-label="Close">${I.x}</button></div>
+<p class="hint wtop">Tick the days each person worked. Their places are treated as unknown, and every arrangement your strict rules allow is counted.</p>
+<div class="wgrid">${[0,1].map(k=>`<div class="p${k}"><h4>${PN[k]}</h4><ul>${ppl.filter(p=>p.pool===k).map(row).join('')}</ul></div>`).join('')}</div>
+<div class="vrow"><button type="button" class="btn ghost sm" data-act="wplan"${S.res?'':' disabled'}>Days from plan</button><button type="button" class="btn ghost sm" data-act="wclear">Clear days</button>${W.hold.length?`<button type="button" class="btn ghost sm" data-act="wfree">Drop ${W.hold.length} assumption${W.hold.length>1?'s':''}</button>`:''}</div>
+<div class="wout${W.busy?' wait':''}"><div class="wsum" role="status"><b>${esc(sum)}</b><p>${esc(more)}</p></div>${n?act.map(day).join(''):''}</div>`;
+}
+function ask(){
+  const id=++W.job,on=Object.fromEntries(named().filter(p=>p.on).map(p=>[p.id,W.on[p.id]||0]));
+  const c={days:S.days,places:S.places,people:named(),rules:S.rules,set:S.set,seed:1,ask:{on,hold:W.hold}};
+  if(W.w){W.w.terminate();W.w=null}
+  if(!W.open)return;
+  W.busy=true;
+  const show=r=>{if(id!==W.job)return;W.busy=false;W.res=r;const a=document.activeElement,b=a&&$('#where').contains(a)&&a.dataset.act?a:null;if(b)wre(b);else rWhere()};
+  const sync=()=>setTimeout(()=>{if(id===W.job)show(solvePlan(c))},20);
+  if(noW)return sync();
+  try{
+    const w=W.w=new Worker('js/solver.js'),end=()=>{w.terminate();if(W.w===w)W.w=null};
+    w.onmessage=e=>{end();show(e.data)};
+    w.onerror=e=>{if(e.preventDefault)e.preventDefault();end();sync()};
+    w.postMessage(c);
+  }catch(e){W.w=null;sync()}
+}
+const wre=b=>{rWhere();const n=$('#where').querySelector(Object.entries(b.dataset).map(([k,v])=>`[data-${k}="${CSS.escape(v)}"]`).join(''));if(n)n.focus({preventScroll:true});return false};
 const vre=b=>{rVisit();const n=$('#visit').querySelector(Object.entries(b.dataset).map(([k,v])=>`[data-${k}="${CSS.escape(v)}"]`).join(''));if(n)n.focus({preventScroll:true});return false};
 function route(pl,act){
   const n=act.length,pt=act.map((d,i)=>[(i+.5)*100/n,i%2?26:58]);
@@ -166,7 +201,7 @@ function rResult(){
   const el=$('#result'),r=S.res,fl=flash;flash=null;
   if(anchor&&el.contains(anchor))shut();
   $('#go').classList.toggle('busy',busy);
-  const pl=r?r.places.filter(x=>place(x.id)):[],bar=s=>`<div class="rhead"><h2>Plan<i lang="ar">الخطة</i></h2><div class="ract">${s?'<button type="button" class="btn line" data-act="shuffle" title="Try a different valid plan">Reshuffle</button>':''}<button type="button" class="btn amb" id="addv" data-act="vopen">${I.plus}Add visit</button></div></div>`;
+  const pl=r?r.places.filter(x=>place(x.id)):[],bar=s=>`<div class="rhead"><h2>Plan<i lang="ar">الخطة</i></h2><div class="ract">${s?'<button type="button" class="btn line" data-act="shuffle" title="Try a different valid plan">Reshuffle</button><button type="button" class="btn line" id="askb" data-act="wopen" title="Know the days but not the places? See every possible outcome">Possible places</button>':''}<button type="button" class="btn amb" id="addv" data-act="vopen">${I.plus}Add visit</button></div></div>`;
   if(!pl.length){el.innerHTML=`<div class="hero">${bar(false)}</div><p class="hint">${r&&r.issues.length?esc(r.issues[0].m):busy?'Solving…':'Press Solve to build this week.'}</p>`;return}
   const act=S.days.map((d,i)=>d.on?i:-1).filter(i=>i>=0),days=[...new Set(act.concat(pl.map(x=>x.day)))].sort((a,b)=>a-b);
   const pinned=(m,p)=>S.rules.some(k=>k.t==='pin'&&k.s!==0&&k.a===m&&k.b===p);
@@ -185,7 +220,7 @@ ${loose.length?`<details class="soft" id="softd"${openSoft?' open':''}><summary>
 }
 function render(){
   const a=document.activeElement,id=focusId||(a&&a.id),q=!id&&a&&a.dataset&&a.dataset.act?Object.entries(a.dataset).map(([k,v])=>`[data-${k}="${CSS.escape(v)}"]`).join(''):'';focusId='';
-  rWeek();rPlaces();rPeople();rRules();rSet();rVisit();rResult();
+  rWeek();rPlaces();rPeople();rRules();rSet();rVisit();rWhere();rResult();
   document.querySelectorAll('#theme button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S.theme));
   const n=id?document.getElementById(id):q?document.querySelector(q):null;
   if(n&&n!==document.activeElement)n.focus({preventScroll:true});
@@ -233,7 +268,7 @@ function solve(anew){
   run({days:S.days,places:S.places,people:S.people.filter(p=>p.name.trim()),rules:S.rules,set:S.set,seed:S.seed,base,ease},r=>show(r,true)).then(r=>show(r,false));
 }
 function queue(){clearTimeout(timer);if(S.live)timer=setTimeout(()=>solve(false),280);else stale=true}
-function commit(){save();queue();if(held)pend=true;else setTimeout(render,0)}
+function commit(){save();queue();if(W.open)ask();if(held)pend=true;else setTimeout(render,0)}
 function shut(back){
   const m=$('#menu'),a=anchor;anchor=null;pk=null;
   if(a)a.setAttribute('aria-expanded','false');
@@ -335,6 +370,20 @@ const A={
     VB=VB.open?{...VB,day}:{open:true,name:'',type:VB.type,day,who:[],fill:1,q:''};
     rVisit();$('#visit').scrollIntoView({block:'nearest'});$('#vname').focus({preventScroll:true});return false;
   },
+  wopen(){
+    if(!W.open){W.open=true;W.res=null;fromPlan();ask();rWhere()}
+    $('#where').scrollIntoView({block:'nearest'});$('#where [data-act=wclose]').focus({preventScroll:true});return false;
+  },
+  wclose(){W.open=false;ask();rWhere();const b=$('#askb');if(b)b.focus({preventScroll:true});return false},
+  wday(d,b){W.on[d.id]=(W.on[d.id]||0)^1<<+d.d;W.hold=W.hold.filter(h=>h[0]!==d.id||h[1]!==+d.d);ask();return wre(b)},
+  whold(d,b){
+    const k=+d.d,had=W.hold.some(h=>h[0]===d.id&&h[1]===k&&h[2]===d.p);
+    W.hold=W.hold.filter(h=>h[0]!==d.id||h[1]!==k);if(!had)W.hold.push([d.id,k,d.p]);
+    ask();return wre(b);
+  },
+  wplan(d,b){fromPlan();ask();return wre(b)},
+  wclear(d,b){W.on={};W.hold=[];ask();return wre(b)},
+  wfree(d,b){W.hold=[];ask();return wre(b)},
   vclose(){VB.open=false;rVisit();const b=$('#addv');if(b)b.focus({preventScroll:true});return false},
   vtype(d,b){VB.type=d.v;return vre(b)},
   vday(d,b){VB.day=+d.d;return vre(b)},
@@ -363,7 +412,7 @@ const A={
     else{const p=person(d.m),x=+d.d;if(p&&!p.off.includes(x))p.off.push(x)}
   },
   reset(d,b){
-    if(d.sure){back=JSON.stringify(S);const t=S.theme;S=fresh();S.theme=t;note='Everything reset.';return}
+    if(d.sure){back=JSON.stringify(S);const t=S.theme;S=fresh();S.theme=t;W.open=false;note='Everything reset.';return}
     b.dataset.sure='1';b.textContent='Tap again to reset';
     setTimeout(()=>{if(b.isConnected){delete b.dataset.sure;b.textContent='Reset everything'}},2600);
     return false;
@@ -375,7 +424,7 @@ const A={
     setTimeout(()=>URL.revokeObjectURL(u),1500);note='Backup file exported.';rSet();return false;
   },
   imp(){const f=$('#imp');f.value='';f.click();return false},
-  undo(){if(!back)return false;const t=S.theme,cur=JSON.stringify(S);S=JSON.parse(back);S.theme=t;back=cur;note='Previous data restored.'},
+  undo(){if(!back)return false;const t=S.theme,cur=JSON.stringify(S);S=JSON.parse(back);S.theme=t;W.open=false;back=cur;note='Previous data restored.'},
   solve(){solve(false);return false},
   shuffle(){S.seed=(S.seed||1)+1;solve(true);return false},
   dd(d,b){if(anchor===b)shut(true);else ddMenu(b);return false},
@@ -456,6 +505,7 @@ document.addEventListener('keydown',e=>{
   else if(e.key==='Escape'&&t.id==='pq'){pq=t.value='';fPeople()}
   else if(m.hidden&&!mod&&(e.key==='/'||(e.code==='Slash'&&!e.shiftKey))&&!/^(INPUT|TEXTAREA)$/.test(t.tagName)){e.preventDefault();const n=$('#pq');n.scrollIntoView({block:'center'});n.focus({preventScroll:true});n.select()}
   else if(e.key==='Escape'&&VB.open&&$('#visit').contains(e.target))A.vclose();
+  else if(e.key==='Escape'&&W.open&&$('#where').contains(t))A.wclose();
 });
 addEventListener('pointerdown',()=>{held=true},true);
 ['pointerup','pointercancel'].forEach(k=>addEventListener(k,()=>{held=false;if(pend){pend=false;setTimeout(render,60)}},true));
@@ -470,7 +520,7 @@ $('#imp').addEventListener('change',e=>{
   r.onload=()=>{
     let s=null;try{s=norm(JSON.parse(r.result))}catch(x){}
     if(!s)return fail('Not a Mashwar backup — nothing was changed.');
-    back=JSON.stringify(S);s.theme=S.theme;S=s;stale=false;
+    back=JSON.stringify(S);s.theme=S.theme;S=s;stale=false;W.open=false;
     note='Imported '+S.people.length+' people · '+S.places.length+' places.';
     save();render();if(!S.res||busy)solve(false);
   };

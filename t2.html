@@ -45,5 +45,46 @@ c.places.push({id:'v',name:'V',type:'con',dist:'mid',day:3,gender:'def',c:1,a:1}
 r=solvePlan(c);let v=r.places.find(p=>p.id==='v');check('added visit filled',v.day===3&&v.team.includes('m1')&&!v.team.includes(null)&&!r.hard,JSON.stringify(v)+r.issues.map(i=>i.m).join('|'));
 c.set.maxV=2;r=solvePlan(copy(c));check('shortage suggests max',r.need===3,'need '+r.need);
 for(const [n,o] of [['rules',{nm:2,ncon:3,nc:6,na:6,rules:8,off:.3,fav:.3,seed:3}],['medium',{nm:4,ncon:8,nc:16,na:12,rules:14,off:.3,fav:.4,seed:5,set:{cap:3}}],['large',{nm:15,ncon:30,nc:60,na:40,rules:40,off:.3,fav:.3,seed:11,set:{cap:9}}]]){const x=solvePlan(mk(o));console.log(n+' hard '+x.hard+' cost '+x.cost+' '+x.ms+'ms');check(n+' over max',peak(x)<=2)}
+function worlds(cfg,on,hold){
+  const act=cfg.days.map((d,i)=>d.on?i:-1).filter(i=>i>=0),M=cfg.people,P=cfg.places,z=cfg.set,by=Object.fromEntries(M.map(m=>[m.id,m])),use={},hit={};let total=0;
+  const strict=cfg.rules.filter(r=>r.s!==0),dist=(m,p)=>{const o=cfg.rules.filter(r=>(r.t==='near'||r.t==='far')&&r.a===m&&r.b===p.id).pop();return o?o.t:p.dist};
+  const good=(p,d,t)=>t.every(m=>on[m]>>d&1&&!use[m+d]&&!hold.some(h=>h[0]===m&&h[1]===d&&h[2]!==p.id)&&!strict.some(r=>(r.t==='ban'&&r.a===m&&r.b===p.id)||(r.t==='not'&&r.a===m&&t.includes(r.b))||(r.t==='with'&&(r.a===m||r.b===m)&&!t.includes(r.a===m?r.b:r.a)))
+    &&!(z.prox===2&&z.proxDays.includes(d)&&(dist(m,p)==='far'||(dist(m,p)==='mid'&&P.some(x=>dist(m,x)==='near'))))&&!(z.favD===2&&by[m].fav!=='any'&&by[m].fav!==dist(m,p)))
+    &&strict.every(r=>r.t!=='pin'||r.b!==p.id||t.includes(r.a))&&!(z.gender==='mix'&&by[t[0]].g===by[t[1]].g);
+  const load={},pick=[];
+  const go=i=>{
+    if(i===P.length){if(M.every(m=>act.every(d=>!(on[m.id]>>d&1)||use[m.id+d]))){total++;pick.forEach(([p,d,t])=>t.forEach(m=>{const k=m+':'+d+':'+p;hit[k]=(hit[k]||0)+1}))}return}
+    for(const d of act){
+      if((load[d]||0)>=z.cap||(P[i].day>=0&&P[i].day!==d))continue;
+      for(const a of M)for(const b of M){
+        const t=[a.id,b.id];if(a.pool||!b.pool||!good(P[i],d,t))continue;
+        t.forEach(m=>{use[m+d]=1});load[d]=(load[d]||0)+1;pick.push([P[i].id,d,t]);go(i+1);pick.pop();load[d]--;t.forEach(m=>{use[m+d]=0});
+      }
+    }
+  };
+  go(0);return{total,hit};
+}
+let asked=0,most=0;
+for(let s=1;s<=40;s++){
+  const c=mk({nm:0,ncon:4,nc:4,na:4,days:3,rules:s%5,off:0,fav:.3,seed:s,set:{team:{main:[1,1],con:[1,1]},gender:s%2?'any':'mix',proxDays:s%3?[]:[2],favD:s%4?1:2,effort:1}});
+  if(s%6===0)c.places[0].day=2;
+  const p=solvePlan(copy(c)),on={};p.places.forEach(x=>x.team.forEach(m=>{if(m)on[m]=(on[m]||0)|1<<x.day}));
+  if(p.places.some(x=>x.team.includes(null)))continue;
+  let hold=[];
+  for(let k=0;k<2;k++){
+    const w=worlds(c,on,hold),a=solvePlan(Object.assign(copy(c),{ask:{on,hold}})),got={};asked++;most=Math.max(most,w.total);
+    Object.entries(a.who).forEach(([m,ds])=>Object.entries(ds).forEach(([d,l])=>l.forEach(([q,v])=>{got[m+':'+d+':'+q]=v*a.total})));
+    const ks=new Set(Object.keys(got).concat(Object.keys(w.hit)));
+    check('outcomes '+s+'.'+k,a.total===w.total&&[...ks].every(q=>Math.abs((got[q]||0)-(w.hit[q]||0))<1e-6),a.total+' vs '+w.total);
+    if(!p.hard)check('plan is an outcome '+s+'.'+k,a.total>0);
+    const f=Object.keys(w.hit).sort((x,y)=>w.hit[x]-w.hit[y])[0];if(!f)break;
+    const [m,d,q]=f.split(':');hold=[[m,+d,q]];
+  }
+}
+console.log('outcomes: '+asked+' questions match exhaustive counting, up to '+most+' outcomes each');
+for(const [n,c] of [['default',base],['medium',mk({nm:4,ncon:8,nc:16,na:12,rules:14,off:.3,fav:.4,seed:5,set:{cap:3}})],['large',mk({nm:15,ncon:30,nc:60,na:40,seed:11,set:{cap:9}})]]){
+  const p=solvePlan(copy(c)),on={};p.places.forEach(x=>x.team.forEach(m=>{if(m)on[m]=(on[m]||0)|1<<x.day}));
+  const a=solvePlan(Object.assign(copy(c),{ask:{on,hold:[]}}));console.log('ask '+n+' total '+a.total+' open '+a.open+' '+a.ms+'ms '+a.why.join(' '));check('ask '+n,a.open||a.total>0);
+}
 console.log('DONE '+ok+'/'+all+' checks passed');
 </script>

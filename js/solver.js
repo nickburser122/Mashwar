@@ -79,6 +79,7 @@ function solvePlan(cfg,emit){
   const pc=new Float64Array(nP),mc=new Float64Array(nM),dk=new Float64Array(7);
   const inPlace=(p,m)=>{for(let s=sStart[p];s<sStart[p+1];s++)if(team[s]===m)return true;return false};
   const dupe=p=>{for(let s=sStart[p];s<sStart[p+1];s++)if(team[s]>=0)for(let t=s+1;t<sStart[p+1];t++)if(team[t]===team[s])return true;return false};
+  const mixOff=(g,nm,nf)=>{const lo=nm<nf?nm:nf;return g==='std'?lo>1?lo-1:1-lo:g==='mix'?lo?0:1:g==='m'?nf:g==='f'?nm:0};
   function pcost(p,R){
     const d=day[p],s0=sStart[p],s1=sStart[p+1],bh=stick&&baseHas[p];let c=0,nm=0,nf=0,e0=0,e1=0;
     for(let s=s0;s<s1;s++){
@@ -100,8 +101,7 @@ function solvePlan(cfg,emit){
     const e=e0+e1;
     if(e){c+=e*emptyW[p];if(R)R.push({h:1,m:q(P[p].name)+' is short: '+[e0&&e0+' '+PN[0],e1&&e1+' '+PN[1]].filter(Boolean).join(' + ')+(e>1?' seats':' seat')+' empty.'})}
     else if(s1-s0>1){
-      const g=gRule[p],lo=nm<nf?nm:nf;let gv=0;
-      if(g==='std')gv=lo>1?lo-1:1-lo;else if(g==='mix')gv=lo?0:1;else if(g==='m')gv=nf;else if(g==='f')gv=nm;
+      const gv=mixOff(gRule[p],nm,nf);
       if(gv){c+=gv*(genS?H:WG);if(R)R.push({h:genS?1:0,m:q(P[p].name)+': gender mix not met ('+nm+'M + '+nf+'F).'})}
     }
     if(bh&&baseDay[p]!==d)c+=WC*2;
@@ -280,7 +280,8 @@ function solvePlan(cfg,emit){
       }
     }
   }
-  const okSeat=(m,p,d)=>{const v=dist[m*nP+p];return!(off[m]>>d&1)&&forbid[m*nP+p]!==1&&!(prox===2&&proxDay[d]&&(v===2||(v&&hasNear[m])))&&!(favH[m]&&fav[m]>=0&&v!==fav[m])};
+  const fits=(m,p,d)=>{const v=dist[m*nP+p];return forbid[m*nP+p]!==1&&!(prox===2&&proxDay[d]&&(v===2||(v&&hasNear[m])))&&!(favH[m]&&fav[m]>=0&&v!==fav[m])};
+  const okSeat=(m,p,d)=>!(off[m]>>d&1)&&fits(m,p,d);
   const okMan=(m,d)=>{const b=m*8+d;return!dc[b]&&!(cons===2&&(dc[b+1]||(d&&dc[b-1])))&&!(maxS&&cnt[m]>=lim[m])&&!(strictT&&expl[m]&&cnt[m]>=tgt[m])};
   function repack(ps,dl,top){
     const L=[],D=ps.map(p=>day[p]),hole=cur>=900,K=ps.length>1?7:12;
@@ -404,6 +405,89 @@ function solvePlan(cfg,emit){
       issues,hard:hc(issues),cost:Math.round(cost),changes,counts,targets,ms:Date.now()-t0,lvl,need,opt:best<=LB?1:0
     };
   }
+  function outcomes(ask){
+    const OPEN={},back=x=>Object.assign({ask:1,total:0,open:0,why:[],who:{},ms:Date.now()-t0},x);
+    const on=M.map(m=>act.reduce((b,d)=>b|((ask.on[m.id]||0)&1<<d),0)),have=[0,0];
+    on.forEach((b,m)=>act.forEach(d=>{have[M[m].pool]+=b>>d&1}));
+    const why=[0,1].filter(k=>have[k]!==seats[k]).map(k=>PN[k]+': '+have[k]+' working day'+(have[k]===1?'':'s')+' ticked, but the places have '+seats[k]+' seat'+(seats[k]===1?'':'s')+'.');
+    if(why.length)return back({why});
+    if(nP>30)return back({open:1});
+    let work=0,all=0;
+    const step=()=>{if(++work>2e6||(!(work&1023)&&Date.now()-t0>2500))throw OPEN};
+    const only=new Int8Array(nM*7).fill(-1),must=P.map(()=>[]);
+    (ask.hold||[]).forEach(([m,d,p])=>{if(mi[m]!=null&&pi[p]!=null)only[mi[m]*7+d]=pi[p]});
+    pins.forEach(([m,p])=>must[p].push(m));
+    for(let p=0;p<nP;p++)if(sStart[p+1]>sStart[p])all|=1<<p;
+    const valid=(p,T)=>{
+      if(!must[p].every(m=>T.includes(m))||T.some(m=>withL[m].some(e=>e[1]===1&&!T.includes(e[0]))))return false;
+      const nm=T.reduce((a,m)=>a+G[m],0);
+      return!genS||T.length<2||!mixOff(gRule[p],nm,T.length-nm);
+    };
+    const teams=(p,d,q)=>{
+      const by=q.map(()=>[]),left=[0,0],T=[];
+      for(let s=sStart[p];s<sStart[p+1];s++)left[sPool[s]]++;
+      const add=(i,b)=>{
+        step();
+        if(!left[0]&&!left[1]){if(valid(p,T))by[31-Math.clz32(b&-b)].push([b,T.slice()]);return}
+        for(let j=i;j<q.length;j++){
+          const m=q[j],k=M[m].pool,o=only[m*7+d];
+          if(!left[k]||(o>=0&&o!==p)||!fits(m,p,d)||T.some(x=>ban[m*nM+x]===1))continue;
+          left[k]--;T.push(m);add(j+1,b|1<<j);T.pop();left[k]++;
+        }
+      };
+      add(0,0);return by;
+    };
+    const node=(u,q)=>({u,q,f:0,b:0,e:[]});
+    const chart=d=>{
+      const q=byPool[0].concat(byPool[1]).filter(m=>on[m]>>d&1),W=2**q.length,top=capS?cap[d]:nP,end=new Map(),root=node(0,0);
+      if(q.length>22)throw OPEN;
+      const opt=P.map((_,p)=>q.length&&all>>p&1&&(fixed[p]<0||fixed[p]===d)?teams(p,d,q):null),lv=[[root]];
+      root.f=1;
+      for(let i=0;lv[i].length;i++){
+        const nx=new Map();
+        for(const x of lv[i]){
+          if(x.q===W-1){end.set(x.u,x);continue}
+          if(i>=top)continue;
+          const j=31-Math.clz32(~x.q&-~x.q);
+          for(let p=0;p<nP;p++)if(opt[p]&&!(x.u>>p&1))for(const [b,T] of opt[p][j]){
+            if(b&x.q)continue;
+            step();
+            const u=x.u|1<<p,k=u*W+(x.q|b);let y=nx.get(k);
+            if(!y)nx.set(k,y=node(u,x.q|b));
+            y.f+=x.f;x.e.push([y,p,T]);
+          }
+        }
+        lv.push([...nx.values()]);
+      }
+      return{d,lv,end};
+    };
+    try{
+      const L=act.map(chart),F=[new Map([[0,1]])];
+      L.forEach((x,i)=>{
+        const n=new Map();
+        F[i].forEach((v,u)=>x.end.forEach((y,s)=>{step();if(!(u&s))n.set(u|s,(n.get(u|s)||0)+v*y.f)}));
+        F.push(n);
+      });
+      const total=F[L.length].get(all)||0,who={};
+      if(!total)return back({why:['No arrangement of the places fits these days and your strict rules.']});
+      let rest=new Map([[all,1]]);
+      for(let i=L.length-1;i>=0;i--){
+        const {d,lv,end}=L[i],prev=new Map(),hit=new Float64Array(nM*nP);
+        F[i].forEach((v,u)=>{
+          let c=0;
+          end.forEach((y,s)=>{const w=u&s?0:rest.get(u|s);if(w){c+=w*y.f;y.b+=v*w}});
+          if(c)prev.set(u,c);
+        });
+        rest=prev;
+        for(let j=lv.length-1;j>=0;j--)for(const x of lv[j])for(const [y,p,T] of x.e)if(y.b){x.b+=y.b;for(const m of T)hit[m*nP+p]+=x.f*y.b}
+        M.forEach((m,a)=>{
+          if(on[a]>>d&1)(who[m.id]=who[m.id]||{})[d]=P.map((p,b)=>[p.id,hit[a*nP+b]/total]).filter(x=>x[1]>0).sort((x,y)=>y[1]-x[1]);
+        });
+      }
+      return back({total,who});
+    }catch(e){if(e!==OPEN)throw e;return back({open:1})}
+  }
+  if(cfg.ask)return outcomes(cfg.ask);
   const Nq=Math.min(400000,Math.max(60000,2500*(nF+2*nA))),eff=(set.effort|0)||2,nh=hc(notes),LB=floor();
   stage(stick?[0,1]:[1,1],Nq,Infinity);
   let res=out(),stall=0,sent=Infinity;
